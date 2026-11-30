@@ -20,6 +20,7 @@ instead of refitting the model for every bootstrap resample.
 | `02_timing_comparison.R` | Subsection 3.3: timing decomposition for the mediation (D = 30) and bifactor (D = 36) models, including nine free intercepts each. |
 | `03_simulation_study.R` | Section 4. |
 | `hoij_lavaan.R` | `hoij_lavaan()`, a reusable function that returns HOIJ-2 standard errors and percentile intervals for your own fitted lavaan model. |
+| `04_lavaan_builtin.R` | Subsection 5.2: the built-in HOIJ-2 option in lavaan, with and without the guard, against IJ and the bootstrap on the Holzinger-Swineford data. |
 
 Scripts assume the repository root as the working directory and write
 their output to a script-specific subdirectory ending in `_means`.
@@ -69,3 +70,21 @@ inadmissible replicates: 1.3% (kept)
 of the parameter vector, or `NULL` for every free parameter. The current
 scope is single-group ML with complete data and continuous indicators,
 without equality constraints.
+
+## HOIJ-2 in lavaan
+
+The development version of lavaan (installed by `00_install_dependencies.R`)
+offers HOIJ-2 as a bootstrap option. Defined parameters (`:=`), standard
+errors and percentile intervals work as for the ordinary bootstrap.
+
+```r
+fit <- sem(model, data = HolzingerSwineford1939, meanstructure = TRUE,
+           se = "bootstrap", iseed = 42,
+           bootstrap = list(R = 1000, method = "hoij2"))  # or "ij", "refit"
+parameterEstimates(fit, boot.ci.type = "perc")
+```
+
+By default (`guard = TRUE`, `guard_tol = 0.25`), lavaan refits the model for
+bootstrap samples whose HOIJ-2 replicate fails an accuracy check. The
+guarded result therefore mixes HOIJ-2 replicates with exact refits. Use
+`guard = FALSE` for HOIJ-2 alone, as evaluated in the paper.
