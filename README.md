@@ -80,7 +80,7 @@ errors and percentile intervals work as for the ordinary bootstrap.
 ```r
 fit <- sem(model, data = HolzingerSwineford1939, meanstructure = TRUE,
            se = "bootstrap", iseed = 42,
-           bootstrap = list(R = 1000, method = "hoij2"))  # or "ij", "refit"
+           bootstrap = list(R = 1000, method = "hoij2", guard = TRUE))  # or "ij", "refit"
 parameterEstimates(fit, boot.ci.type = "perc")
 ```
 
