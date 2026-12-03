@@ -1,19 +1,27 @@
 # =====================================================================
 # 04_lavaan_builtin.R
 #
-# Reproduces Subsection 5.2 (Implementation in lavaan):
-#   the built-in HOIJ-2 bootstrap option in lavaan, with and without
-#   the guard, against IJ and the ordinary (refit) bootstrap, for ab,
-#   psi_speed and omega_speed in the original Holzinger-Swineford data
-#   (N = 301).
+# Reproduces Subsection 5.1 (From a lavaan model to a HOIJ-2 interval):
+#   the built-in IJ and HOIJ-2 bootstrap options in lavaan, applied to
+#   ab, psi_speed and omega_speed in the original Holzinger-Swineford
+#   data (N = 301), following Steps 1 to 5 of the manuscript.
 #
-# All four runs use iseed = 42, so lavaan draws the same R = 1,000
-# bootstrap samples for every method. Differences between the methods
-# are therefore approximation error, not different bootstrap draws.
+#   Step 1  HOIJ-2 intervals without the guard
+#   Step 2  diagnostics without refitting: inadmissible replicates,
+#           omega_speed outside [0, 1], IJ intervals, distances
+#   Step 3  validation against bootstrap refits
+#   Step 4  model fit, modification indices, and the model with the
+#           x9 cross-loading
+#   Step 5  HOIJ-2 with the guard
+#
+# All runs use iseed = 42, so lavaan draws the same R = 1,000 bootstrap
+# samples for every method. Differences between the methods are
+# therefore approximation error, not different bootstrap draws.
 # These samples differ from the weight vectors of hoij_lavaan(seed = 42).
 #
 # Run 00_install_dependencies.R once before this script. The built-in
 # option needs a lavaan version with bootstrap = list(method = "hoij2").
+# The manuscript results were obtained with lavaan 0.7-3.3475.
 # =====================================================================
 
 suppressPackageStartupMessages(library(lavaan))
@@ -27,7 +35,7 @@ if (!exists("lav_bootstrap_hoij2", envir = asNamespace("lavaan"))) {
 SEED      <- 42
 R_BOOT    <- 1000
 GUARD_TOL <- 0.25   # lavaan default
-TARGETS   <- c("ab", "psi", "omega")
+TARGETS   <- c("psi", "ab", "omega")
 
 out_dir <- "hoij_lavaan_builtin_output_means"
 if (!dir.exists(out_dir)) dir.create(out_dir)
@@ -49,9 +57,9 @@ model <- '
            ((1 + l8 + l9)^2 * (a^2*vt + psi) + t7 + t8 + t9)
 '
 
-fit_boot <- function(method, guard = TRUE) {
+fit_boot <- function(method, guard = FALSE, mod = model) {
   elapsed <- system.time(
-    fit <- sem(model, data = HolzingerSwineford1939, meanstructure = TRUE,
+    fit <- sem(mod, data = HolzingerSwineford1939, meanstructure = TRUE,
                se = "bootstrap", iseed = SEED,
                bootstrap = list(R = R_BOOT, method = method, guard = guard,
                                 guard_tol = GUARD_TOL))
@@ -60,44 +68,121 @@ fit_boot <- function(method, guard = TRUE) {
   fit
 }
 
-runs <- list(
-  ij           = fit_boot("ij"),
-  hoij2        = fit_boot("hoij2", guard = FALSE),
-  hoij2_guard  = fit_boot("hoij2", guard = TRUE),
-  bootstrap    = fit_boot("refit")
-)
-
-## --- percentile limits ----------------------------------------------
-limits <- do.call(rbind, lapply(names(runs), function(m) {
-  pe <- parameterEstimates(runs[[m]], boot.ci.type = "perc")
-  pe <- pe[pe$label %in% TARGETS, ]
-  data.frame(method = m, functional = pe$label, est = pe$est, se = pe$se,
-             lower = pe$ci.lower, upper = pe$ci.upper)
-}))
-
-## largest distance of a limit from the bootstrap limit, in bootstrap se
-ref <- limits[limits$method == "bootstrap", ]
-limits$max_diff_se <- NA_real_
-for (k in TARGETS) {
-  r <- ref[ref$functional == k, ]
-  i <- limits$functional == k
-  limits$max_diff_se[i] <- pmax(abs(limits$lower[i] - r$lower),
-                                abs(limits$upper[i] - r$upper)) / r$se
+ci <- function(fit, targets = TARGETS) {
+  pe <- parameterEstimates(fit, boot.ci.type = "perc")
+  pe <- pe[pe$label %in% targets, c("label", "est", "se",
+                                    "ci.lower", "ci.upper")]
+  pe[match(targets, pe$label), ]
 }
 
-guard_info <- attr(lavInspect(runs$hoij2_guard, "boot"), "guard")
-n_refit    <- length(guard_info$refit.idx)
-timing     <- vapply(runs, attr, numeric(1), "elapsed")
+## counts replicates with at least one negative variance, and per parameter
+neg_variances <- function(fit) {
+  boot <- lavInspect(fit, "boot")
+  pt   <- parTable(fit)
+  vars <- pt$free[pt$op == "~~" & pt$lhs == pt$rhs & pt$free > 0]
+  neg  <- boot[, vars, drop = FALSE] < 0
+  list(n_inadmissible = sum(rowSums(neg) > 0),
+       per_parameter  = { s <- colSums(neg); s[s > 0] })
+}
 
-cat("\nPercentile limits (R =", R_BOOT, ", iseed =", SEED, ")\n")
-print(limits, digits = 3, row.names = FALSE)
-cat("\nGuard (tol =", GUARD_TOL, "): refitted", n_refit, "of", R_BOOT,
-    "bootstrap samples\n")
-cat("Elapsed seconds:", paste(names(timing), round(timing, 1),
-                              sep = " = ", collapse = ", "), "\n")
+omega_reps <- function(fit) {
+  with(as.data.frame(lavInspect(fit, "boot")),
+       (1 + l8 + l9)^2 * (a^2*vt + psi) /
+         ((1 + l8 + l9)^2 * (a^2*vt + psi) + t7 + t8 + t9))
+}
 
+## =====================================================================
+## Step 1. HOIJ-2 intervals without the guard
+## =====================================================================
+fit_hoij2 <- fit_boot("hoij2")
+cat("\n== Step 1: HOIJ-2 (guard = FALSE) ==\n")
+print(ci(fit_hoij2), digits = 3, row.names = FALSE)
+
+## =====================================================================
+## Step 2. Diagnostics without refitting
+## =====================================================================
+cat("\n== Step 2: diagnostics ==\n")
+nv_hoij2 <- neg_variances(fit_hoij2)
+cat("HOIJ-2 replicates with a negative variance:",
+    nv_hoij2$n_inadmissible, "of", R_BOOT, "\n")
+print(nv_hoij2$per_parameter)
+
+omega <- omega_reps(fit_hoij2)
+print(c(below = sum(omega < 0), above = sum(omega > 1)))
+print(range(omega))
+print(quantile(omega[omega >= 0 & omega <= 1], c(.025, .975)))
+
+fit_ij <- fit_boot("ij")
+cat("\nIJ (same bootstrap samples)\n")
+print(ci(fit_ij), digits = 3, row.names = FALSE)
+cat("IJ replicates with a negative variance:",
+    neg_variances(fit_ij)$n_inadmissible, "of", R_BOOT, "\n")
+
+dist <- attr(lavInspect(fit_hoij2, "boot"), "dist")
+cat("\nEstimated distance of each HOIJ-2 replicate from its refit\n")
+print(summary(dist), digits = 4)
+cat("replicates with distance >", GUARD_TOL, ":", sum(dist > GUARD_TOL), "\n")
+
+## =====================================================================
+## Step 3. Validation against bootstrap refits
+## =====================================================================
+fit_refit <- fit_boot("refit")
+cat("\n== Step 3: bootstrap refits ==\n")
+print(ci(fit_refit), digits = 3, row.names = FALSE)
+cat("refits with a negative variance:",
+    neg_variances(fit_refit)$n_inadmissible, "of", R_BOOT, "\n")
+cat("elapsed seconds: refit", round(attr(fit_refit, "elapsed"), 1),
+    "| HOIJ-2", round(attr(fit_hoij2, "elapsed"), 1), "\n")
+
+## =====================================================================
+## Step 4. Model fit and the model with the x9 cross-loading
+## =====================================================================
+cat("\n== Step 4: model fit ==\n")
+fit_ml <- sem(model, data = HolzingerSwineford1939, meanstructure = TRUE)
+print(round(fitMeasures(fit_ml, c("chisq", "df", "cfi", "rmsea", "srmr")), 3))
+mi <- modindices(fit_ml, sort. = TRUE)
+print(head(mi[, c("lhs", "op", "rhs", "mi")], 3))
+
+## Cross-loading of x9 on the visual factor. omega_speed is omitted
+## because its definition changes when x9 also loads on visual.
+model_cl <- sub("visual  =~ x1 + x2 + x3", "visual  =~ x1 + x2 + x3 + x9",
+                model, fixed = TRUE)
+model_cl <- sub("  omega := (1 + l8 + l9)^2 * (a^2*vt + psi) /\n           ((1 + l8 + l9)^2 * (a^2*vt + psi) + t7 + t8 + t9)\n",
+                "", model_cl, fixed = TRUE)
+stopifnot(!grepl("omega", model_cl))
+
+fit_ml_cl <- sem(model_cl, data = HolzingerSwineford1939, meanstructure = TRUE)
+cat("\nWith the x9 cross-loading\n")
+print(round(fitMeasures(fit_ml_cl, c("chisq", "df", "cfi", "rmsea", "srmr")), 3))
+
+fit_hoij2_cl <- fit_boot("hoij2", mod = model_cl)
+fit_refit_cl <- fit_boot("refit", mod = model_cl)
+dist_cl <- attr(lavInspect(fit_hoij2_cl, "boot"), "dist")
+cat("replicates with distance >", GUARD_TOL, ":", sum(dist_cl > GUARD_TOL), "\n")
+cat("HOIJ-2\n");    print(ci(fit_hoij2_cl, c("psi", "ab")), digits = 3, row.names = FALSE)
+cat("bootstrap\n"); print(ci(fit_refit_cl, c("psi", "ab")), digits = 3, row.names = FALSE)
+
+## =====================================================================
+## Step 5. HOIJ-2 with the guard
+## =====================================================================
+fit_guard <- fit_boot("hoij2", guard = TRUE)
+n_refit <- length(attr(lavInspect(fit_guard, "boot"), "guard")$refit.idx)
+cat("\n== Step 5: HOIJ-2 with the guard (tol =", GUARD_TOL, ") ==\n")
+print(ci(fit_guard), digits = 3, row.names = FALSE)
+cat("refitted", n_refit, "of", R_BOOT, "bootstrap samples in",
+    round(attr(fit_guard, "elapsed"), 1), "seconds\n")
+
+## --- save ------------------------------------------------------------
+runs <- list(ij = fit_ij, hoij2 = fit_hoij2, hoij2_guard = fit_guard,
+             bootstrap = fit_refit)
+limits <- do.call(rbind, lapply(names(runs), function(m)
+  data.frame(method = m, ci(runs[[m]]), row.names = NULL)))
 write.csv(limits, file.path(out_dir, "limits.csv"), row.names = FALSE)
+
+timing <- vapply(runs, attr, numeric(1), "elapsed")
 writeLines(c(paste("lavaan", as.character(packageVersion("lavaan"))),
+             paste("HOIJ-2 replicates with distance >", GUARD_TOL, ":",
+                   sum(dist > GUARD_TOL)),
              paste("guard refits", n_refit, "of", R_BOOT),
              paste(names(timing), round(timing, 2), sep = ": ")),
            file.path(out_dir, "run_info.txt"))

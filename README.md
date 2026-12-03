@@ -20,7 +20,7 @@ instead of refitting the model for every bootstrap resample.
 | `02_timing_comparison.R` | Subsection 3.3: timing decomposition for the mediation (D = 30) and bifactor (D = 36) models, including nine free intercepts each. |
 | `03_simulation_study.R` | Section 4. |
 | `hoij_lavaan.R` | `hoij_lavaan()`, a reusable function that returns HOIJ-2 standard errors and percentile intervals for your own fitted lavaan model. |
-| `04_lavaan_builtin.R` | Subsection 5.2: the built-in HOIJ-2 option in lavaan, with and without the guard, against IJ and the bootstrap on the Holzinger-Swineford data. |
+| `04_lavaan_builtin.R` | Subsection 5.1, Steps 1 to 5: the built-in IJ and HOIJ-2 options in lavaan on the Holzinger-Swineford data, with diagnostics, validation against bootstrap refits, the model with the x9 cross-loading, and the guard. The reported results were obtained with lavaan 0.7-3.3475. |
 
 Scripts assume the repository root as the working directory and write
 their output to a script-specific subdirectory ending in `_means`.
